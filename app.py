@@ -33,7 +33,7 @@ PAISES = {
         },
     },
     "🇲🇽 México": {
-        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQCoQex_rNjGTb_DEvI9dAt0AZps3CAnl3LA4Q2SqLSx1n8?e=QhzD2q&download=1",          # ← pega aquí el link de Chile
+        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQCoQex_rNjGTb_DEvI9dAt0AZps3CAnl3LA4Q2SqLSx1n8?e=QhzD2q&download=1",
         "sheet":      "SUBIDA",
         "col_cat":    "cat_des",
         "col_ref":    0,
@@ -44,12 +44,12 @@ PAISES = {
         "col_termo":  12,
         "precios": {
             "Detal":  14,
-            "Tienda":  15,
+            "Tienda": 15,
             "Bodega": 6,
         },
     },
     "🇨🇱 Chile": {
-        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQA8J1taR6XgSKmbGUVCOd6RAaBxT1o93zW0yB-jYcgK_kI?e=VaMm1J&download=1",          # ← pega aquí el link de Venezuela
+        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQA8J1taR6XgSKmbGUVCOd6RAaBxT1o93zW0yB-jYcgK_kI?e=VaMm1J&download=1",
         "sheet":      "SUBIDA",
         "col_cat":    "cat_des",
         "col_ref":    0,
@@ -115,7 +115,9 @@ def cargar_logo():
     except Exception:
         return None
 
+# ── Caché de imágenes con límite de memoria ───────────────────
 img_cache = {}
+MAX_IMG_CACHE = 30
 
 def load_img(img_ref):
     key = normalize_path(img_ref)
@@ -123,14 +125,18 @@ def load_img(img_ref):
         return None
     if key in img_cache:
         return img_cache[key]
+    # Si el caché está lleno, limpiarlo para liberar memoria
+    if len(img_cache) >= MAX_IMG_CACHE:
+        img_cache.clear()
     try:
         r = SESSION.get(key, timeout=(10, 60))
         r.raise_for_status()
         img = PILImage.open(BytesIO(r.content)).convert("RGB")
-        img.thumbnail((1400, 1400))
+        img.thumbnail((800, 800))          # reducido de 1400 → 800
         buf = BytesIO()
-        img.save(buf, format="JPEG", quality=75, optimize=True)
-        reader = ImageReader(BytesIO(buf.getvalue()))
+        img.save(buf, format="JPEG", quality=60, optimize=True)  # calidad 75 → 60
+        buf.seek(0)
+        reader = ImageReader(buf)
         img_cache[key] = reader
         return reader
     except Exception:
@@ -191,10 +197,9 @@ def generar_pdf(group, logo, cfg, col_names, col_price_name, precio_label):
     c.save()
     return buf.getvalue()
 
-# ── UI ────────────────────────────────────────────────────────────────────
+# ── UI ────────────────────────────────────────────────────────
 st.set_page_config(page_title="Catálogos Roel", page_icon="📄", layout="centered")
- 
-# Ocultar barra superior (GitHub, Share, editar)
+
 st.markdown("""
     <style>
         header[data-testid="stHeader"] { display: none; }
@@ -202,20 +207,18 @@ st.markdown("""
         footer { visibility: hidden; }
     </style>
 """, unsafe_allow_html=True)
- 
+
 st.title("📄 Catálogos Roel Joyas")
 
-# ── 1. País ───────────────────────────────────────────────────────────────
+# ── 1. País ───────────────────────────────────────────────────
 st.subheader("País")
 pais_sel = st.selectbox("País:", options=list(PAISES.keys()), label_visibility="collapsed")
 cfg = PAISES[pais_sel]
 
-# Verificar que tiene URL configurada
 if not cfg["excel_url"]:
-    st.warning(f"El Excel de {pais_sel} aún no está configurado. Agrega el link en el código.")
+    st.warning(f"El Excel de {pais_sel} aún no está configurado.")
     st.stop()
 
-# Botón refrescar
 col_btn, col_info = st.columns([1, 3])
 with col_btn:
     if st.button("🔄 Refrescar Excel", use_container_width=True):
@@ -223,7 +226,6 @@ with col_btn:
         img_cache.clear()
         st.rerun()
 
-# Cargar Excel
 with st.spinner("Cargando Excel…"):
     try:
         df = cargar_excel(cfg["excel_url"], cfg["sheet"])
@@ -242,15 +244,15 @@ if cfg["col_cat"] not in df.columns:
 
 st.divider()
 
-# ── 2. Precio ─────────────────────────────────────────────────────────────
+# ── 2. Precio ─────────────────────────────────────────────────
 st.subheader("Tipo de precio")
-precio_sel   = st.radio("Precio:", list(cfg["precios"].keys()),
-                         horizontal=True, label_visibility="collapsed")
+precio_sel     = st.radio("Precio:", list(cfg["precios"].keys()),
+                           horizontal=True, label_visibility="collapsed")
 col_price_name = col_names[cfg["precios"][precio_sel]]
 
 st.divider()
 
-# ── 3. Categorías ─────────────────────────────────────────────────────────
+# ── 3. Categorías ─────────────────────────────────────────────
 st.subheader("Categorías")
 cats     = sorted([str(c) for c in df[cfg["col_cat"]].dropna().unique()])
 cats_sel = st.multiselect("Categorías:", cats,
@@ -262,13 +264,14 @@ if cats_sel:
 
 st.divider()
 
-# ── 4. Generar ────────────────────────────────────────────────────────────
+# ── 4. Generar ────────────────────────────────────────────────
 logo = cargar_logo()
 modo = st.radio("Formato:", ["Un PDF por categoría (ZIP)", "Un solo PDF"], horizontal=True)
 
 if st.button("🚀 Generar catálogo", disabled=not cats_sel,
              type="primary", use_container_width=True):
     df_sel = df[df[cfg["col_cat"]].astype(str).isin(cats_sel)].copy()
+    img_cache.clear()   # limpiar antes de generar para partir con memoria fresca
 
     if modo == "Un PDF por categoría (ZIP)":
         zip_buf = BytesIO()
@@ -279,6 +282,7 @@ if st.button("🚀 Generar catálogo", disabled=not cats_sel,
                 g   = df_sel[df_sel[cfg["col_cat"]].astype(str) == cat]
                 pdf = generar_pdf(g, logo, cfg, col_names, col_price_name, precio_sel)
                 zf.writestr(f"CATALOGO_{safe_name(cat)}.pdf", pdf)
+                img_cache.clear()   # limpiar entre categorías
                 bar.progress((i+1)/len(cats_sel))
         st.success("✅ Listo")
         st.download_button("⬇️ Descargar ZIP", zip_buf.getvalue(),
