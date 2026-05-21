@@ -33,7 +33,7 @@ PAISES = {
         },
     },
     "🇨🇱 MEXICO": {
-        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQCoQex_rNjGTb_DEvI9dAt0AZps3CAnl3LA4Q2SqLSx1n8?e=QhzD2qdownload=1",          # ← pega aquí el link de Chile
+        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQCoQex_rNjGTb_DEvI9dAt0AZps3CAnl3LA4Q2SqLSx1n8?e=QhzD2q&download=1",          # ← pega aquí el link de Chile
         "sheet":      "SUBIDA",
         "col_cat":    "cat_des",
         "col_ref":    0,
@@ -49,7 +49,7 @@ PAISES = {
         },
     },
     "🇻🇪 CHILE": {
-        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQA8J1taR6XgSKmbGUVCOd6RAaBxT1o93zW0yB-jYcgK_kI?e=VaMm1Jdownload=1",          # ← pega aquí el link de Venezuela
+        "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQA8J1taR6XgSKmbGUVCOd6RAaBxT1o93zW0yB-jYcgK_kI?e=VaMm1J&download=1",          # ← pega aquí el link de Venezuela
         "sheet":      "SUBIDA",
         "col_cat":    "cat_des",
         "col_ref":    0,
@@ -193,6 +193,16 @@ def generar_pdf(group, logo, cfg, col_names, col_price_name, precio_label):
 
 # ── UI ────────────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Catálogos Roel", page_icon="📄", layout="centered")
+ 
+# Ocultar barra superior (GitHub, Share, editar)
+st.markdown("""
+    <style>
+        header[data-testid="stHeader"] { display: none; }
+        #MainMenu { visibility: hidden; }
+        footer { visibility: hidden; }
+    </style>
+""", unsafe_allow_html=True)
+ 
 st.title("📄 Catálogos Roel Joyas")
 
 # ── 1. País ───────────────────────────────────────────────────────────────
