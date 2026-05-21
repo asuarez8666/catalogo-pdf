@@ -1,4 +1,3 @@
-import os
 import re
 import math
 import zipfile
@@ -14,26 +13,40 @@ from reportlab.lib import colors
 from reportlab.lib.utils import ImageReader
 
 # =========================
-# CONFIG
+# ✏️  CONFIGURACIÓN FIJA
+#     Solo tú editas esto
 # =========================
+EXCEL_URL  = "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQDyfIxZ5-c6TqjX2iTeRsf0AY_C1IrPlDaQ7tOeUXI_y0M?e=OY5bwM&download=1"
+SHEET_NAME = "SUBIDA"
+
+# Columna categoría (por nombre)
+COL_CAT = "cat_des"
+
+# Columnas fijas (por posición: A=0, B=1…)
+COL_REF   = 0    # A - Referencia
+COL_DESC  = 1    # B - Descripción
+COL_PHOTO = 6    # G - Foto URL
+COL_STOCK = 7    # H - Stock
+COL_UNIT  = 8    # I - Unidad
+COL_TERMO = 12   # M - Termo
+
+# Columnas de precio: { "Nombre visible": posición }
+PRECIOS = {
+    "Detal":  11,   # L
+    "Mayor":  9,    # J  ← ajusta si es otra columna
+    "Bodega": 10,   # K  ← ajusta si es otra columna
+}
+
+# Logo: URL pública o déjalo "" para omitirlo
+LOGO_URL = ""
+# =========================
+
 PAGE_W, PAGE_H = A4
 MARGIN_X = 1.6 * cm
 TOP_Y = PAGE_H - 1.6 * cm
-
-MAX_PX = (1400, 1400)
-JPEG_QUALITY = 75
-CONNECT_TIMEOUT = 10
-READ_TIMEOUT = 60
-
 SESSION = requests.Session()
-IMG_READER_CACHE = {}
 
-# =========================
-# HELPERS
-# =========================
-def is_url(s):
-    return isinstance(s, str) and s.lower().startswith(("http://", "https://"))
-
+# ---------- helpers ----------
 def safe_name(s):
     s = "" if pd.isna(s) else str(s)
     s = re.sub(r'[\\/:*?"<>|]+', "-", s).strip()
@@ -46,95 +59,92 @@ def clean(v):
 
 def fmt_precio(v):
     try:
-        if v is None or (isinstance(v, float) and math.isnan(v)):
-            return "-"
         n = int(round(float(v)))
         return f"{n:,}"
     except Exception:
-        return str(v)
+        return "-"
 
 def normalize_path(raw):
     if raw is None or (isinstance(raw, float) and math.isnan(raw)):
         return ""
-    s = str(raw).replace("\n", "").replace("\r", "").replace("\t", "").strip()
-    s = s.replace("\u201c", '"').replace("\u201d", '"').replace("\u2019", "'").strip()
-    m = re.search(r'HYPERLINK\("([^"]+)"', s, flags=re.IGNORECASE)
+    s = str(raw).replace("\n","").replace("\r","").replace("\t","").strip()
+    m = re.search(r'HYPERLINK\("([^"]+)"', s, re.IGNORECASE)
     if m:
         s = m.group(1)
     return s.strip('"').strip("'").strip()
 
-def load_logo(logo_file):
-    if logo_file is None:
+@st.cache_data(show_spinner=False)
+def cargar_excel():
+    r = SESSION.get(EXCEL_URL, timeout=60)
+    r.raise_for_status()
+    df = pd.read_excel(BytesIO(r.content), sheet_name=SHEET_NAME)
+    df.columns = [c.strip() for c in df.columns]
+    return df
+
+@st.cache_data(show_spinner=False)
+def cargar_logo():
+    if not LOGO_URL:
         return None
     try:
-        img = PILImage.open(logo_file).convert("RGBA")
+        r = SESSION.get(LOGO_URL, timeout=15)
+        r.raise_for_status()
+        img = PILImage.open(BytesIO(r.content)).convert("RGBA")
         img.thumbnail((700, 260))
         return ImageReader(img)
     except Exception:
         return None
 
-def load_product_image(img_ref):
+img_cache = {}
+
+def load_img(img_ref):
     key = normalize_path(img_ref)
     if not key:
         return None
-    if key in IMG_READER_CACHE:
-        return IMG_READER_CACHE[key]
+    if key in img_cache:
+        return img_cache[key]
     try:
-        if is_url(key):
-            r = SESSION.get(key, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
-            r.raise_for_status()
-            img = PILImage.open(BytesIO(r.content)).convert("RGB")
-        else:
-            IMG_READER_CACHE[key] = None
+        if not key.lower().startswith("http"):
+            img_cache[key] = None
             return None
-        img.thumbnail(MAX_PX)
+        r = SESSION.get(key, timeout=(10, 60))
+        r.raise_for_status()
+        img = PILImage.open(BytesIO(r.content)).convert("RGB")
+        img.thumbnail((1400, 1400))
         buff = BytesIO()
-        img.save(buff, format="JPEG", quality=JPEG_QUALITY, optimize=True)
+        img.save(buff, format="JPEG", quality=75, optimize=True)
         reader = ImageReader(BytesIO(buff.getvalue()))
-        IMG_READER_CACHE[key] = reader
+        img_cache[key] = reader
         return reader
     except Exception:
-        IMG_READER_CACHE[key] = None
+        img_cache[key] = None
         return None
 
-# =========================
-# DRAW
-# =========================
-def draw_header(c, logo_reader):
-    if logo_reader:
-        logo_w = 6.8 * cm
-        logo_h = 2.3 * cm
-        c.drawImage(logo_reader, MARGIN_X, TOP_Y - logo_h,
-                    logo_w, logo_h, mask="auto", preserveAspectRatio=True)
+# ---------- PDF ----------
+def draw_page(c, row, logo, col_ref, col_desc, col_price, col_photo,
+              col_stock, col_unit, col_termo, precio_label):
+
+    if logo:
+        lw, lh = 6.8*cm, 2.3*cm
+        c.drawImage(logo, MARGIN_X, TOP_Y-lh, lw, lh, mask="auto", preserveAspectRatio=True)
         c.setStrokeColor(colors.lightgrey)
         c.setLineWidth(0.8)
-        c.line(MARGIN_X, TOP_Y - logo_h - 0.2 * cm,
-               PAGE_W - MARGIN_X, TOP_Y - logo_h - 0.2 * cm)
+        c.line(MARGIN_X, TOP_Y-lh-0.2*cm, PAGE_W-MARGIN_X, TOP_Y-lh-0.2*cm)
 
-
-def draw_page(c, row, logo, col_ref, col_desc, col_price, col_photo,
-              col_stock, col_unit, col_termo, moneda_label):
-    draw_header(c, logo)
-
-    img = load_product_image(row[col_photo])
-    img_x = MARGIN_X
-    img_y = 5.0 * cm
-    img_w = PAGE_W - 2 * MARGIN_X
-    img_h = PAGE_H - img_y - 5.0 * cm
-
+    img = load_img(row[col_photo])
+    ix, iy = MARGIN_X, 5.0*cm
+    iw, ih = PAGE_W-2*MARGIN_X, PAGE_H-iy-5.0*cm
     if img:
-        c.drawImage(img, img_x, img_y, img_w, img_h,
-                    preserveAspectRatio=True, anchor="c")
+        c.drawImage(img, ix, iy, iw, ih, preserveAspectRatio=True, anchor="c")
     else:
         c.setStrokeColor(colors.lightgrey)
-        c.rect(img_x, img_y, img_w, img_h)
+        c.rect(ix, iy, iw, ih)
 
     c.setStrokeColor(colors.black)
     c.setLineWidth(0.6)
-    c.line(MARGIN_X, 2.9 * cm, PAGE_W - MARGIN_X, 2.9 * cm)
+    c.line(MARGIN_X, 2.9*cm, PAGE_W-MARGIN_X, 2.9*cm)
 
-    ref    = clean(row[col_ref])
     desc   = clean(row[col_desc])
+    ref    = clean(row[col_ref])
     stock  = clean(row[col_stock])
     unidad = clean(row[col_unit])
     termo  = clean(row[col_termo])
@@ -143,172 +153,131 @@ def draw_page(c, row, logo, col_ref, col_desc, col_price, col_photo,
     if desc:
         c.setFillColor(colors.black)
         c.setFont("Helvetica", 11)
-        c.drawString(MARGIN_X, 3.35 * cm, desc[:80])
+        c.drawString(MARGIN_X, 3.35*cm, desc[:80])
 
     c.setFillColor(colors.black)
     c.setFont("Helvetica-Bold", 12)
-    c.drawString(MARGIN_X, 2.2 * cm, f"Referencia: {ref}")
-
+    c.drawString(MARGIN_X, 2.2*cm, f"Referencia: {ref}")
     c.setFont("Helvetica", 11)
-    c.drawString(MARGIN_X, 1.6 * cm, f"Stock: {stock}")
-    c.drawString(MARGIN_X + 6.2 * cm, 1.6 * cm, f"Unidad: {unidad}")
-
+    c.drawString(MARGIN_X, 1.6*cm, f"Stock: {stock}")
+    c.drawString(MARGIN_X+6.2*cm, 1.6*cm, f"Unidad: {unidad}")
     if termo:
-        c.setFont("Helvetica", 11)
-        c.drawString(MARGIN_X, 1.15 * cm, f"Termo: {termo}")
-
+        c.drawString(MARGIN_X, 1.15*cm, f"Termo: {termo}")
     c.setFont("Helvetica-Bold", 12)
-    c.drawRightString(PAGE_W - MARGIN_X, 1.6 * cm,
-                      f"Precio {moneda_label}: {precio}")
-
+    c.drawRightString(PAGE_W-MARGIN_X, 1.6*cm, f"Precio {precio_label}: {precio}")
 
 def generar_pdf(group, logo, col_ref, col_desc, col_price, col_photo,
-                col_stock, col_unit, col_termo, moneda_label):
+                col_stock, col_unit, col_termo, precio_label):
     buff = BytesIO()
     c = canvas.Canvas(buff, pagesize=A4)
     for _, row in group.iterrows():
         draw_page(c, row, logo, col_ref, col_desc, col_price, col_photo,
-                  col_stock, col_unit, col_termo, moneda_label)
+                  col_stock, col_unit, col_termo, precio_label)
         c.showPage()
     c.save()
     return buff.getvalue()
 
-
 # =========================
-# STREAMLIT UI
+# UI
 # =========================
-st.set_page_config(page_title="Generador de Catálogos", page_icon="📄", layout="centered")
-st.title("📄 Generador de Catálogos PDF")
-st.caption("Selecciona categorías y descarga los PDFs al instante.")
+st.set_page_config(page_title="Catálogos Roel", page_icon="📄", layout="centered")
+st.title("📄 Catálogos Roel Joyas")
 
-# ── 1. Archivo Excel ────────────────────────────────────────────────────────
-st.header("1. Cargar archivo Excel")
-excel_source = st.radio("¿Dónde está el Excel?",
-                        ["Subir archivo", "URL pública (OneDrive / Google Drive)"],
-                        horizontal=True)
+# Botón refrescar
+col_btn, col_info = st.columns([1, 3])
+with col_btn:
+    if st.button("🔄 Refrescar Excel", use_container_width=True):
+        st.cache_data.clear()
+        img_cache.clear()
+        st.rerun()
 
-df = None
-if excel_source == "Subir archivo":
-    uploaded = st.file_uploader("Selecciona el .xlsx", type=["xlsx", "xls"])
-    if uploaded:
-        with st.spinner("Leyendo Excel…"):
-            sheets = pd.ExcelFile(uploaded).sheet_names
-            sheet = st.selectbox("Hoja:", sheets)
-            df = pd.read_excel(uploaded, sheet_name=sheet)
-            df.columns = [c.strip() for c in df.columns]
+# Cargar datos
+with st.spinner("Cargando Excel…"):
+    try:
+        df = cargar_excel()
+    except Exception as e:
+        st.error(f"No se pudo cargar el Excel: {e}")
+        st.stop()
 
-else:
-    url_excel = st.text_input(
-        "URL directa de descarga del Excel",
-        placeholder="https://onedrive.live.com/download?..."
-    )
-    st.caption("En OneDrive: comparte el archivo → copia el enlace → cambia `?e=…` por `?download=1`")
-    if url_excel:
-        with st.spinner("Descargando Excel…"):
-            try:
-                r = requests.get(url_excel, timeout=30)
-                r.raise_for_status()
-                excel_bytes = BytesIO(r.content)
-                sheets = pd.ExcelFile(excel_bytes).sheet_names
-                sheet = st.selectbox("Hoja:", sheets)
-                df = pd.read_excel(excel_bytes, sheet_name=sheet)
-                df.columns = [c.strip() for c in df.columns]
-                st.success("Excel cargado correctamente.")
-            except Exception as e:
-                st.error(f"No se pudo descargar el Excel: {e}")
+with col_info:
+    st.caption(f"✅ {len(df)} productos cargados")
 
-# ── 2. Configuración de columnas ────────────────────────────────────────────
-if df is not None:
-    st.header("2. Configurar columnas")
-    cols = list(df.columns)
+# Mapeo de columnas por posición
+cols_pos = list(df.columns)
 
-    col1, col2 = st.columns(2)
-    with col1:
-        col_cat   = st.selectbox("Columna CATEGORÍA",  cols, index=min(2, len(cols)-1))
-        col_ref   = st.selectbox("Columna REFERENCIA", cols, index=min(0, len(cols)-1))
-        col_desc  = st.selectbox("Columna DESCRIPCIÓN",cols, index=min(1, len(cols)-1))
-        col_photo = st.selectbox("Columna FOTO (URL)", cols, index=min(6, len(cols)-1))
-    with col2:
-        col_price = st.selectbox("Columna PRECIO",     cols, index=min(11, len(cols)-1))
-        col_stock = st.selectbox("Columna STOCK",      cols, index=min(7, len(cols)-1))
-        col_unit  = st.selectbox("Columna UNIDAD",     cols, index=min(8, len(cols)-1))
-        col_termo = st.selectbox("Columna TERMO",      cols, index=min(12, len(cols)-1))
+col_ref_n   = cols_pos[COL_REF]
+col_desc_n  = cols_pos[COL_DESC]
+col_photo_n = cols_pos[COL_PHOTO]
+col_stock_n = cols_pos[COL_STOCK]
+col_unit_n  = cols_pos[COL_UNIT]
+col_termo_n = cols_pos[COL_TERMO]
 
-    moneda_label = st.text_input("Etiqueta de moneda en el PDF", value="COP")
+if COL_CAT not in df.columns:
+    st.error(f"No existe la columna '{COL_CAT}' en el Excel.")
+    st.stop()
 
-    # ── 3. Logo ──────────────────────────────────────────────────────────────
-    st.header("3. Logo (opcional)")
-    logo_file = st.file_uploader("Sube tu logo (.png / .jpg)", type=["png", "jpg", "jpeg"])
-    logo = load_logo(logo_file)
-    if logo:
-        st.success("Logo cargado.")
+st.divider()
 
-    # ── 4. Selección de categorías ──────────────────────────────────────────
-    st.header("4. Elegir categorías")
-    cats_disponibles = sorted(
-        [str(c) for c in df[col_cat].dropna().unique()]
-    )
-    cats_sel = st.multiselect(
-        "Categorías a incluir:",
-        options=cats_disponibles,
-        default=cats_disponibles[:1] if cats_disponibles else [],
-        placeholder="Elige una o más categorías…"
-    )
+# ── Selector de precio ──────────────────────────────────────────────────────
+st.subheader("Tipo de precio")
+precio_sel = st.radio(
+    "¿Qué precio mostrar en el catálogo?",
+    options=list(PRECIOS.keys()),
+    horizontal=True,
+)
+col_price_n  = cols_pos[PRECIOS[precio_sel]]
+precio_label = precio_sel   # aparece en el PDF como "Precio Detal: 4,300"
 
-    if cats_sel:
-        n_items = df[df[col_cat].astype(str).isin(cats_sel)].shape[0]
-        st.info(f"**{n_items} productos** seleccionados en {len(cats_sel)} categoría(s).")
+st.divider()
 
-    # ── 5. Generar ──────────────────────────────────────────────────────────
-    st.header("5. Generar PDFs")
-    modo = st.radio("Formato de descarga:", ["Un PDF por categoría (ZIP)", "Un PDF con todo"], horizontal=True)
+# ── Categorías ──────────────────────────────────────────────────────────────
+st.subheader("Categorías")
+cats = sorted([str(c) for c in df[COL_CAT].dropna().unique()])
+cats_sel = st.multiselect("Selecciona una o más categorías:", options=cats,
+                           placeholder="Elige aquí…")
 
-    if st.button("🚀 Generar PDFs", disabled=not cats_sel, type="primary"):
-        df_sel = df[df[col_cat].astype(str).isin(cats_sel)].copy()
-        IMG_READER_CACHE.clear()
+if cats_sel:
+    n = df[df[COL_CAT].astype(str).isin(cats_sel)].shape[0]
+    st.info(f"{n} productos · precio **{precio_sel}**")
 
-        if modo == "Un PDF por categoría (ZIP)":
-            zip_buff = BytesIO()
-            with zipfile.ZipFile(zip_buff, "w", zipfile.ZIP_DEFLATED) as zf:
-                bar = st.progress(0)
-                for i, cat in enumerate(cats_sel):
-                    st.write(f"Generando: **{cat}**…")
-                    group = df_sel[df_sel[col_cat].astype(str) == cat]
-                    pdf_bytes = generar_pdf(
-                        group, logo, col_ref, col_desc, col_price,
-                        col_photo, col_stock, col_unit, col_termo, moneda_label
-                    )
-                    zf.writestr(f"CATALOGO_{safe_name(cat)}.pdf", pdf_bytes)
-                    bar.progress((i + 1) / len(cats_sel))
+st.divider()
 
-            st.success("✅ PDFs generados correctamente.")
-            st.download_button(
-                label="⬇️ Descargar ZIP con todos los PDFs",
-                data=zip_buff.getvalue(),
-                file_name="catalogos.zip",
-                mime="application/zip",
-                use_container_width=True,
-            )
+# ── Generar ─────────────────────────────────────────────────────────────────
+logo = cargar_logo()
+modo = st.radio("Formato de descarga:", ["Un PDF por categoría (ZIP)", "Un solo PDF"],
+                horizontal=True)
 
-        else:  # Un solo PDF
-            st.write("Generando PDF unificado…")
-            buff = BytesIO()
-            c = canvas.Canvas(buff, pagesize=A4)
+if st.button("🚀 Generar catálogo", disabled=not cats_sel,
+             type="primary", use_container_width=True):
+    df_sel = df[df[COL_CAT].astype(str).isin(cats_sel)].copy()
+    args = (logo, col_ref_n, col_desc_n, col_price_n, col_photo_n,
+            col_stock_n, col_unit_n, col_termo_n, precio_label)
+
+    if modo == "Un PDF por categoría (ZIP)":
+        zip_buff = BytesIO()
+        with zipfile.ZipFile(zip_buff, "w", zipfile.ZIP_DEFLATED) as zf:
             bar = st.progress(0)
-            total = len(df_sel)
-            for i, (_, row) in enumerate(df_sel.iterrows()):
-                draw_page(c, row, logo, col_ref, col_desc, col_price,
-                          col_photo, col_stock, col_unit, col_termo, moneda_label)
-                c.showPage()
-                bar.progress((i + 1) / total)
-            c.save()
-
-            st.success("✅ PDF generado correctamente.")
-            cats_label = "_".join(safe_name(c) for c in cats_sel[:3])
-            st.download_button(
-                label="⬇️ Descargar PDF",
-                data=buff.getvalue(),
-                file_name=f"CATALOGO_{cats_label}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
+            for i, cat in enumerate(cats_sel):
+                st.write(f"Generando: {cat}…")
+                g = df_sel[df_sel[COL_CAT].astype(str) == cat]
+                zf.writestr(f"CATALOGO_{safe_name(cat)}.pdf", generar_pdf(g, *args))
+                bar.progress((i+1)/len(cats_sel))
+        st.success("✅ Listo")
+        st.download_button("⬇️ Descargar ZIP", zip_buff.getvalue(),
+                           f"catalogos_{precio_sel}.zip", "application/zip",
+                           use_container_width=True)
+    else:
+        bar = st.progress(0)
+        buff = BytesIO()
+        c = canvas.Canvas(buff, pagesize=A4)
+        total = len(df_sel)
+        for i, (_, row) in enumerate(df_sel.iterrows()):
+            draw_page(c, row, *args)
+            c.showPage()
+            bar.progress((i+1)/total)
+        c.save()
+        st.success("✅ Listo")
+        cats_label = "_".join(safe_name(c) for c in cats_sel[:3])
+        st.download_button("⬇️ Descargar PDF", buff.getvalue(),
+                           f"catalogo_{cats_label}_{precio_sel}.pdf", "application/pdf",
+                           use_container_width=True)
