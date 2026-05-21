@@ -32,7 +32,7 @@ PAISES = {
             "Bodega": 11,
         },
     },
-    "MX MEXICO": {
+    "mx MEXICO": {
         "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQCoQex_rNjGTb_DEvI9dAt0AZps3CAnl3LA4Q2SqLSx1n8?e=QhzD2q&download=1",          # ← pega aquí el link de Chile
         "sheet":      "SUBIDA",
         "col_cat":    "cat_des",
@@ -48,7 +48,7 @@ PAISES = {
             "Bodega": 11,
         },
     },
-    "CL CHILE": {
+    "cl CHILE": {
         "excel_url":  "https://roeljoyas-my.sharepoint.com/:x:/p/asuarez/IQA8J1taR6XgSKmbGUVCOd6RAaBxT1o93zW0yB-jYcgK_kI?e=VaMm1J&download=1",          # ← pega aquí el link de Venezuela
         "sheet":      "SUBIDA",
         "col_cat":    "cat_des",
