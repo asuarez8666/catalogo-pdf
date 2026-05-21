@@ -32,9 +32,9 @@ COL_TERMO = 12   # M - Termo
 
 # Columnas de precio: { "Nombre visible": posición }
 PRECIOS = {
-    "Detal":  11,   # L
-    "Mayor":  9,    # J  ← ajusta si es otra columna
-    "Bodega": 10,   # K  ← ajusta si es otra columna
+    "Detal":  4,    # E
+    "Mayor":  5,    # F
+    "Bodega": 11,   # L
 }
 
 # Logo: URL pública o déjalo "" para omitirlo
